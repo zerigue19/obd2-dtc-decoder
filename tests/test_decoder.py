@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
-"""اختبارات obd2-dtc-decoder — تشغيل: python -m unittest discover -s tests -v"""
+"""Tests for obd2-dtc-decoder — run: python -m unittest discover -s tests -v"""
 import csv
 import io
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -11,35 +12,37 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from obd2_dtc_decoder import (  # noqa: E402
-    KNOWN_CODES, decode_code, decode_many, main, normalize_code,
+    KNOWN_CODES, decode_code, decode_many, format_text, main, normalize_code,
     read_codes_file, results_to_csv, results_to_json,
 )
+
+ARABIC_RE = re.compile(r"[\u0600-\u06FF]")
 
 
 class TestStructure(unittest.TestCase):
     def test_powertrain_generic_misfire(self):
         r = decode_code("P0300")
         self.assertTrue(r.valid)
-        self.assertEqual(r.system_en, "Powertrain")
-        self.assertIn("عام", r.code_type_ar)
-        self.assertIn("Ignition", r.subsystem_en)
+        self.assertTrue(r.system.startswith("Powertrain"))
+        self.assertIn("Generic", r.code_type)
+        self.assertIn("Ignition", r.subsystem)
 
     def test_systems(self):
-        self.assertEqual(decode_code("C0035").system_en, "Chassis")
-        self.assertEqual(decode_code("B0020").system_en, "Body")
-        self.assertEqual(decode_code("U0100").system_en, "Network")
+        self.assertTrue(decode_code("C0035").system.startswith("Chassis"))
+        self.assertTrue(decode_code("B0020").system.startswith("Body"))
+        self.assertTrue(decode_code("U0100").system.startswith("Network"))
 
     def test_manufacturer_code_type(self):
         r = decode_code("P1234")
         self.assertTrue(r.valid)
-        self.assertIn("Manufacturer", r.code_type_en)
+        self.assertIn("Manufacturer", r.code_type)
 
     def test_normalization(self):
         self.assertEqual(normalize_code(" p-0300 "), "P0300")
         self.assertTrue(decode_code("p0171").valid)
 
     def test_emission_subsystem(self):
-        self.assertIn("emission", decode_code("P0420").subsystem_en.lower())
+        self.assertIn("emission", decode_code("P0420").subsystem.lower())
 
 
 class TestInvalid(unittest.TestCase):
@@ -62,18 +65,24 @@ class TestKnownCodes(unittest.TestCase):
     def test_known_code_details(self):
         r = decode_code("P0420")
         self.assertTrue(r.known)
-        self.assertIn("Catalyst", r.description_en)
-        self.assertTrue(r.description_ar)
+        self.assertIn("Catalyst", r.description)
         self.assertIn(r.severity, ["low", "medium", "high", "critical"])
-        self.assertGreaterEqual(len(r.possible_causes_ar), 2)
-        self.assertGreaterEqual(len(r.first_checks_ar), 2)
+        self.assertGreaterEqual(len(r.possible_causes), 2)
+        self.assertGreaterEqual(len(r.first_checks), 2)
 
     def test_unknown_but_valid(self):
         r = decode_code("P0999")
         self.assertTrue(r.valid)
         self.assertFalse(r.known)
         self.assertEqual(r.severity, "unknown")
-        self.assertEqual(r.system_en, "Powertrain")
+        self.assertTrue(r.system.startswith("Powertrain"))
+
+    def test_english_only_output(self):
+        for code in ["P0300", "P0420", "U0100", "P0999", "BAD"]:
+            text = format_text(decode_code(code))
+            self.assertIsNone(ARABIC_RE.search(text), code)
+        self.assertIn("System:", format_text(decode_code("P0300")))
+        self.assertIn("Possible causes:", format_text(decode_code("P0300")))
 
 
 class TestBatchAndExport(unittest.TestCase):
@@ -92,13 +101,14 @@ class TestBatchAndExport(unittest.TestCase):
         self.assertEqual(len(data), 2)
         self.assertEqual(data[0]["code"], "P0300")
         self.assertTrue(data[0]["known"])
+        self.assertIn("Misfire", data[0]["description"])
         self.assertFalse(data[1]["valid"])
 
     def test_csv_export(self):
         rows = list(csv.DictReader(io.StringIO(
             results_to_csv(decode_many(["U0073"])))))
         self.assertEqual(rows[0]["code"], "U0073")
-        self.assertIn("Communication Bus", rows[0]["description_en"])
+        self.assertIn("Communication Bus", rows[0]["description"])
 
 
 class TestCli(unittest.TestCase):
@@ -113,7 +123,7 @@ class TestCli(unittest.TestCase):
 
 class TestGuiImport(unittest.TestCase):
     def test_gui_imports_without_opening_window(self):
-        import gui  # الاستيراد وحده لا ينشئ نافذة
+        import gui  # importing alone must not create a window
         self.assertTrue(callable(gui.main))
         self.assertTrue(callable(gui.build_app))
 

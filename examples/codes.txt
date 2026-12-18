@@ -1,4 +1,4 @@
-# أكواد مثال — كود في كل سطر
+# Example codes — one code per line
 P0300
 P0171
 P0420
